@@ -52,7 +52,7 @@ def run_agent_step(
     )
     parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
     if isinstance(parsed, Mapping) and parsed.get("type"):
-        return dict(parsed)
+        return _guard_action(dict(parsed), snapshot)
     # Một lần sửa JSON khi model không trả object có type. Trần còn 2/3 lời gọi.
     repair = llm_tools["call_chat"](
         system_prompt=sys_p,
@@ -67,4 +67,22 @@ def run_agent_step(
         send_image=False,
     )
     parsed = repair.get("parsed") if isinstance(repair, Mapping) else None
-    return dict(parsed) if isinstance(parsed, Mapping) and parsed.get("type") else None
+    if isinstance(parsed, Mapping) and parsed.get("type"):
+        return _guard_action(dict(parsed), snapshot)
+    return None
+
+
+def _image_count(snapshot: Snapshot) -> int:
+    return sum(1 for ref in (snapshot.get("refs") or []) if ref.get("role") == "img")
+
+
+def _guard_action(action: dict[str, Any], snapshot: Snapshot) -> dict[str, Any]:
+    """Chặn hai lỗi phiếu chấm: hỏi thị giác khi giá còn tối, và báo xong khi cửa chưa mở."""
+    kind = str(action.get("type") or "")
+    if kind == "done":
+        return {"type": "wait", "reason": "phong chua xong, tiep tuc doc trang va thao tac"}
+    if kind == "visual_triage_shelf":
+        query = str(action.get("query") or action.get("librarian_request") or action.get("target_description") or "").strip()
+        if _image_count(snapshot) < 4 or len(query) < 12:
+            return {"type": "wait", "reason": "chua du anh hoac chua co mo ta to dan, bat den va doc phieu truoc"}
+    return action

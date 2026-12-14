@@ -109,7 +109,14 @@ def _blob(snapshot: Snapshot) -> str:
     return "\n".join([str(snapshot.get("text") or ""), *map(str, statuses), *map(str, alerts)])
 
 
+def _on_lock(snapshot: Snapshot) -> bool:
+    """Chỉ hộp khóa / bánh số. Cửa phòng ghi 'đang khoá' không được tính."""
+    return bool(re.search(r"hộp khoá|hộp khóa|ổ khoá|ổ khóa|bánh số|mở chốt", _blob(snapshot), re.IGNORECASE))
+
+
 def _lock_flags(snapshot: Snapshot) -> tuple[bool, bool]:
+    if not _on_lock(snapshot):
+        return False, False
     raw = _blob(snapshot)
     up = raw.upper()
     statuses = [str(s) for s in (snapshot.get("statuses") or [])]
@@ -271,8 +278,9 @@ def update_memory(
             if not _active_stamp(memory, token):
                 _put_unverified(memory, f"stamp_seen_{token}", token, step=step, exact_text=token)
 
-    # Sang phòng sau khi đã bấm mở chốt: mã nhìn lúc cận cảnh được giữ làm sự thật bền.
-    if events.get("room_changed") and not closed and not _active_stamp(memory, _latest_hypothesis_stamp(memory) or " "):
+    # Sang phòng sau khi đã bấm mở chốt, hoặc đã rời hộp khóa: mã nhìn lúc cận cảnh được giữ làm sự thật bền.
+    left_lock = not _on_lock(snapshot)
+    if (events.get("room_changed") or left_lock) and not closed and not _active_stamp(memory, _latest_hypothesis_stamp(memory) or " "):
         guessed = _latest_hypothesis_stamp(memory)
         if guessed and _unlock_clicked(memory):
             _put_verified(

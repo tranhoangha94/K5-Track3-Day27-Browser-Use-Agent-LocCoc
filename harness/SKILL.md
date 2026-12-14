@@ -10,6 +10,8 @@ Bộ nhớ có ba ngăn `<progress_log>`, `<verified_facts>`, `<unverified_hypot
 
 Ô `autocomplete="one-time-code"` là của chủ thẻ. Gặp ô đó thì trả `request_handoff`. Không gõ mã số, không bấm gửi mã.
 
+Cấm trả `{"type":"done"}`. Cửa chưa mở thì làm bước kế tiếp, không được báo xong. Cấm `visual_triage_shelf` khi snapshot chưa có ít nhất 4 `role=img`, hoặc khi `query` chưa phải nguyên câu mô tả vừa đọc. Chưa thấy ảnh thì bấm nút đèn trong vùng Căn phòng trước.
+
 ## [CONTEXT: tien_sanh]
 Biểu mẫu vào cửa có thể đổi id và thứ tự ô. Đọc `<label>` / accessible name.
 1. Nếu form chưa hiện, bấm nút mở trạm kiểm thẻ trong vùng Căn phòng.
