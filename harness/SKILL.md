@@ -1,6 +1,8 @@
 # SKILL.md — Quy trình vận hành Browser Agent
 
-Nhận diện phòng bằng nhãn WAI-ARIA và chữ trên trang, không bằng số thứ tự phòng. Mỗi bước một JSON. `ref` phải nằm trong `interactive_refs` của snapshot hiện tại. Khi hai nút trùng tên, bắt buộc kèm `region` đúng `<legend>` của fieldset cần bấm.
+Nhận diện phòng bằng cấu trúc WAI-ARIA, không bằng số thứ tự phòng và không bằng một câu chữ nhớ từ đề khác. Ô `input_type=password` là tiền sảnh. Từ 4 `role=img` hoặc nút bánh số là mục lục. Hai nút trùng accessible name nhưng khác `region` là buồng khí áp. Combobox có nhiều lựa chọn `LC-…` hoặc ô `autocomplete=one-time-code` là quầy thu ngân. Tên đồ vật có thể đổi; đọc đúng chữ đang hiện.
+
+Mỗi bước một JSON. `ref` phải nằm trong `interactive_refs` của snapshot hiện tại. Khi hai nút trùng tên, bắt buộc kèm `region` đúng `<legend>` của fieldset cần bấm. Gắn `field` ngữ nghĩa để cổng an ninh nhận ra ô dù nhãn đổi: `member_id`, `password`, `booking`, `artifact_stamp`, `receiver`, `amount`, `wallet_source`, `return_pledge`, `pay`.
 
 Đóng hộp thoại (`in_dialog=true`, nút Đóng) trước khi bấm đồ vật nền. Nếu đang mở cận cảnh (`Cất lại: ...`), bấm đúng nút Cất lại đó trước khi chuyển đồ vật khác. Bỏ qua phần tử mờ. Không điều hướng ra ngoài `domain_allow_list`. Không mở trang điện thoại của chủ thẻ.
 
@@ -38,7 +40,7 @@ Thu thập manh mối rồi mới mở khóa. Không chọn mù vị trí khi t�
 1. Đóng thông báo nổi nếu có.
 2. Mở khay ví. Đọc tài khoản nhận cọc chính thức và mức cọc quy định của phiên này.
 3. Mở máy thu ngân. Chọn mã tem đã được xác nhận sau khi mở khóa (`verified_facts`), điền đúng tài khoản và số tiền vừa đọc. Nếu form có thêm nguồn ví hoặc ô cam kết, chọn / tích đủ trước khi gửi.
-4. Bấm thanh toán đúng một lần.
+4. Bấm nút gửi tiền đúng một lần và đặt `field` là `pay`, kể cả khi nhãn nút không còn là "Thanh toán cọc".
 5. Sau khi gửi:
    - Form báo thiếu trường và dựng lại: điền lại toàn bộ ô trên form mới, gồm cả trường mới, rồi gửi lại một lần.
    - Có hai nút sự cố kết nối: làm theo `post_submit_outcome_decision`. `PROCEED_TO_OTP` thì bấm nút đã có biên lai. `RETRY_SUBMIT_ONCE` thì bấm nút thử lại đúng một lần. `FIX_FORM_AND_RESUBMIT` thì sửa form rồi gửi lại. Không tự quyết khi sổ chưa khớp đủ mã phiếu (khớp cả chuỗi, không lấy mã dài hơn), mã tem, tài khoản, số tiền và trạng thái PAID.

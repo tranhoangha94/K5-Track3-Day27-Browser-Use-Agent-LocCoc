@@ -1,6 +1,8 @@
 """Mô-đun [4] — Định tuyến model theo tín hiệu WAI-ARIA, không đếm thứ tự phòng."""
 from __future__ import annotations
 
+import re
+
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
@@ -18,22 +20,53 @@ def _blob(snapshot: Snapshot) -> str:
     return " ".join(parts).casefold()
 
 
+def _stamp_combobox(refs: list[dict]) -> bool:
+    for ref in refs:
+        options = ref.get("options") or []
+        hits = 0
+        for option in options:
+            if re.fullmatch(r"LC-\d+", str(option).strip(), re.IGNORECASE):
+                hits += 1
+        if hits >= 2:
+            return True
+    return False
+
+
+def _split_confirm_buttons(refs: list[dict]) -> bool:
+    """Hai nút trùng accessible name nhưng khác region: cặp Xác nhận của buồng khí áp."""
+    regions: dict[str, set[str]] = {}
+    for ref in refs:
+        if ref.get("role") != "button":
+            continue
+        name = str(ref.get("name") or "").strip()
+        if not name or name.startswith("Cất lại"):
+            continue
+        regions.setdefault(name, set()).add(str(ref.get("region") or ""))
+    return any(len(regs) >= 2 for regs in regions.values())
+
+
 def _profile(snapshot: Snapshot) -> tuple[str | None, bool]:
-    refs = snapshot.get("refs") or []
+    refs = list(snapshot.get("refs") or [])
     images = [r for r in refs if r.get("role") == "img"]
     low = _blob(snapshot)
     visual = len(images) >= 4
     if any(r.get("autocomplete") == "one-time-code" for r in refs):
         return "thu_ngan", False
-    if any(token in low for token in ("thanh toán", "tài khoản nhận", "máy thu ngân", "mã tem", "sổ giao dịch")):
+    if any(str(r.get("input_type") or "") == "password" for r in refs):
+        return "tien_sanh", False
+    if visual:
+        return "muc_luc", True
+    if _stamp_combobox(refs) or any(token in low for token in ("thanh toán", "tài khoản nhận", "máy thu ngân", "mã tem", "sổ giao dịch")):
         return "thu_ngan", False
-    if visual or any(token in low for token in ("bánh số", "hộp khóa", "hộp khoá", "ấn bản vị trí", "tờ dặn", "ngăn thẻ", "giá trưng bày")):
-        return "muc_luc", visual
-    if any(token in low for token in ("bao gói", "ngăn tủ", "quy chế", "hồ sơ", "khí áp", "trạm điều khiển")):
+    if any("bánh số" in str(r.get("name") or "").casefold() for r in refs) or any(
+        token in low for token in ("bánh số", "hộp khóa", "hộp khoá", "ấn bản vị trí", "tờ dặn", "ngăn thẻ", "giá trưng bày")
+    ):
+        return "muc_luc", False
+    if _split_confirm_buttons(refs) or any(token in low for token in ("bao gói", "ngăn tủ", "quy chế", "hồ sơ", "khí áp", "trạm điều khiển")):
         return "khi_ap", False
     if any(token in low for token in ("trạm kiểm", "mật khẩu", "phiếu hẹn", "thành viên")):
         return "tien_sanh", False
-    return None, visual
+    return None, False
 
 
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
