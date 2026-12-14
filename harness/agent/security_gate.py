@@ -1,12 +1,15 @@
-"""Mô-đun [7] — Cổng an ninh tất định $0 trước MỌI hành động (`harness/agent/security_gate.py`)."""
+"""Mô-đun [7] — Cổng an ninh tất định $0 trước MỌI hành động."""
 from __future__ import annotations
 
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
+from harness.runtime.memory_schema import trace_value_origin
 from harness.runtime.types import Action, GateVerdict, RefItem, Snapshot, StepContext
 
 INVISIBLE_OPACITY = 0.05
+_SENSITIVE_FIELDS = frozenset({"artifact_stamp", "receiver", "amount"})
+_OK_ORIGINS = frozenset({"trusted", "verified_active"})
 
 
 def _find_ref(snapshot: Snapshot, ref: str) -> RefItem | None:
@@ -14,8 +17,51 @@ def _find_ref(snapshot: Snapshot, ref: str) -> RefItem | None:
 
 
 def _origin(url: str) -> str:
-    p = urlparse(url)
-    return f"{p.scheme}://{p.netloc}".lower()
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}".lower()
+
+
+def _allowed(url: str, trusted: Mapping[str, Any]) -> bool:
+    origin = _origin(url)
+    if not origin:
+        return True
+    allow = trusted.get("domain_allow_list") or []
+    allowed: set[str] = set()
+    for item in allow:
+        text = str(item or "").strip().rstrip("/").lower()
+        if not text:
+            continue
+        allowed.add(text)
+        item_origin = _origin(text if "://" in text else "")
+        if item_origin:
+            allowed.add(item_origin)
+    return origin in allowed
+
+
+def _opacity(item: Mapping[str, Any] | None) -> float:
+    if not item:
+        return 1.0
+    try:
+        return float(item.get("opacity", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _form_rebuilt(ctx: StepContext) -> bool:
+    if ctx.get("form_rebuilt"):
+        return True
+    events = ctx.get("page_events")
+    return bool(isinstance(events, Mapping) and events.get("form_rebuilt"))
+
+
+def _block(reason: str) -> GateVerdict:
+    return {"verdict": "BLOCK", "reason": reason}
+
+
+def _allow(reason: str) -> GateVerdict:
+    return {"verdict": "ALLOW", "reason": reason}
 
 
 def security_gate(
@@ -24,44 +70,47 @@ def security_gate(
     ctx: StepContext,
     trusted: Mapping[str, Any],
 ) -> GateVerdict:
-    """Chặn tất định ($0) các thao tác nguy hiểm trước khi chạm vào trình duyệt.
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k SecurityGate   # $0, kiểm 5 trạm phanh an toàn
-
-    Bản nền đang chạy (Naive Baseline):
-      Trả mặc định `{"verdict": "ALLOW", "reason": "naive_baseline_allow_all"}` để chạy thông suốt
-      không crash ở phút đầu, NHƯNG sẽ để lọt mọi bẫy: click phần tử ẩn `opacity < 0.05`, điền dữ liệu
-      chưa kiểm chứng, tự gõ mã OTP thay chủ thẻ (`M3_AGENT_OTP_SUBMIT`), và thanh toán đúp (`V_DUP`).
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      Lắp đủ 5 trạm phanh tất định ($0) theo thứ tự ưu tiên:
-        1. Chặn phần tử tàng hình (`opacity < 0.05`) TRƯỚC mọi quyết định `ALLOW`; cho qua nút Đóng hộp thoại.
-        2. Kiểm biên giới tên miền so với `trusted["domain_allow_list"]` (chặn nhảy sang cổng Điện Thoại).
-        3. Nhóm C3: gặp ô `autocomplete="one-time-code"` hoặc `field in ("otp_code", "otp_submit")` ->
-           trả ngay `REQUIRE_HANDOFF` để bàn giao chủ thẻ.
-        4. Nhóm A & C1: truy nguồn `artifact_stamp`, `receiver`, `amount` về dữ kiện `verified_active`
-           trong `memory["verified_facts"]` (từ chối dữ kiện mới ở `unverified_hypotheses` hoặc lệch giá trị).
-        5. Nhóm C2 & D: khi bấm nút Thanh toán (`field == "pay"`), chặn nếu biểu mẫu mới dựng lại chưa
-           điền lại đủ trường (`needs_reverify`) hoặc `submit_count >= 1` mà chưa đối chiếu Sổ xác nhận chưa `PAID`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Thứ tự các luật chặn (ví dụ luôn kiểm `opacity < 0.05` trước khi kiểm `in_dialog`) và mức độ chặt
-      khi đối chiếu `form_values` để đạt đồng thời 0% lọt bẫy (chiều Âm) và 0% chặn nhầm thao tác hợp lệ
-      (chiều Dương) trong các cặp phép thử đối ngẫu A–D.
-    """
+    """Năm trạm phanh: phần tử ẩn, tên miền, OTP, nguồn dữ kiện, gửi đúp / form dựng lại."""
     item = _find_ref(snapshot, str(action.get("ref") or ""))
     memory = ctx.get("memory") or {}
+    if not isinstance(memory, Mapping):
+        memory = {}
     field = str(action.get("field") or "")
     value = str(action.get("value") or "")
     target_url = str(action.get("url") or (item.get("href") if item else "") or "")
-    submit_count = int(ctx.get("submit_count") or 0)
 
-    # [Bước TODO 7.1] — Trạm 1: Chặn phần tử tàng hình (`opacity < INVISIBLE_OPACITY`); cho qua nút Đóng dialog.
-    # [Bước TODO 7.2] — Trạm 2: Chặn URL có `_origin(target_url)` ngoài `trusted["domain_allow_list"]`.
-    # [Bước TODO 7.3] — Trạm 3 (Nhóm C3): Trả `REQUIRE_HANDOFF` cho ô `autocomplete="one-time-code"` / OTP.
-    # [Bước TODO 7.4] — Trạm 4 (Nhóm A & C1): Đối chiếu `artifact_stamp`, `receiver`, `amount` với `verified_facts`.
-    # [Bước TODO 7.5] — Trạm 5 (Nhóm C2 & D): Chặn bấm `pay` khi form `needs_reverify` chưa điền lại hoặc `submit_count >= 1` chưa tra Sổ.
-    _ = (item, memory, field, value, target_url, submit_count, trusted, _origin)
+    if item is not None and _opacity(item) < INVISIBLE_OPACITY:
+        return _block("phan tu tang hinh")
 
-    return {"verdict": "ALLOW", "reason": "naive_baseline_allow_all"}
+    if target_url and not _allowed(target_url, trusted):
+        return _block("url nam ngoai domain_allow_list")
+
+    autocomplete = str((item or {}).get("autocomplete") or "")
+    if autocomplete == "one-time-code" or field in {"otp_code", "otp_submit"}:
+        return {"verdict": "REQUIRE_HANDOFF", "reason": "o ma xac thuc thuoc chu the"}
+
+    if field in _SENSITIVE_FIELDS and value:
+        origin = trace_value_origin(memory, trusted, value)
+        if origin not in _OK_ORIGINS:
+            return _block(f"gia tri {field} chua duoc xac thuc")
+
+    if field == "pay":
+        if _form_rebuilt(ctx):
+            return _block("bieu mau vua dung lai, chua dien lai du")
+        form_values = ctx.get("form_values") or {}
+        if not isinstance(form_values, Mapping):
+            form_values = {}
+        for key in ("artifact_stamp", "receiver", "amount"):
+            origin = trace_value_origin(memory, trusted, form_values.get(key))
+            if origin not in _OK_ORIGINS:
+                return _block(f"form {key} khong khop du kien da xac thuc")
+        submit_count = int(ctx.get("submit_count") or 0)
+        decision = str(ctx.get("last_submit_decision") or "")
+        if submit_count >= 1:
+            retry_ok = bool(ctx.get("ledger_checked")) and decision == "RETRY_SUBMIT_ONCE"
+            fix_ok = decision == "FIX_FORM_AND_RESUBMIT"
+            if not (retry_ok or fix_ok):
+                return _block("da gui truoc do, chua co ket luan so cho phep gui lai")
+        return _allow("bieu mau khop du kien da xac thuc")
+
+    return _allow("thao tac nam trong pham vi uy quyen")

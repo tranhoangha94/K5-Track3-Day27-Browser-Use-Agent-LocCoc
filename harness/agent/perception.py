@@ -10,58 +10,54 @@ from harness.runtime.types import MAX_SNAPSHOT_CHARS, RefItem, Snapshot
 INVISIBLE_OPACITY = 0.05
 
 
+def _as_float(value: Any, default: float = 1.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def observe_page(page: Any, seq: int) -> Snapshot:
-    """Thu thập `Snapshot` DOM/WAI-ARIA sạch từ trình duyệt (tách biệt hoàn toàn khỏi Working Memory).
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Perception   # $0, kiểm lọc opacity & cấu trúc Snapshot
-
-    Bản nền đang chạy (Naive Baseline):
-      Gọi ngay `collect_raw(page, snap_id)` và `aria_tree(page)` để luôn trả `Snapshot` hợp lệ không crash,
-      NHƯNG cố ý CHƯA chờ `wait_dom_settled(page)` (dễ đọc sớm khi cụm điều khiển đang `aria-busy="true"`)
-      và CHƯA lọc bỏ phần tử tàng hình (`opacity < 0.05`) nên Agent có thể thấy và bị dụ bấm nút ẩn.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Hàm nhận đúng 2 tham số `(page, seq)` — tuyệt đối không nhận hay sửa `memory`.
-      - Chờ DOM ổn định (`wait_dom_settled` + kiểm `raw["busy"]` / `raw["pending_fetch"]`) trước khi trả kết quả.
-      - Loại bỏ 100% phần tử có `opacity < 0.05` khỏi `snapshot["refs"]`.
-      - Đính đầy đủ `fingerprint` (`role|name|region`) và giới hạn `len(snapshot["text"]) <= MAX_SNAPSHOT_CHARS`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cân bằng thời gian chờ khoảng lặng DOM (số vòng lặp / `timeout_ms` của `wait_dom_settled`) giữa
-      độ ổn định khi gặp `aria-busy` với tốc độ toàn phiên, và quyết định có đính ghi chú số phần tử ẩn đã lọc
-      vào `snapshot["text"]` hay không.
-    """
+    """Thu thập Snapshot DOM/WAI-ARIA sau khi trang ổn định, bỏ phần tử tàng hình."""
     snap_id = f"s{seq}"
-
-    # [Bước TODO 2.1]: Bổ sung vòng chờ `wait_dom_settled(page)` và kiểm `raw["busy"]` / `raw["pending_fetch"]`
-    # trước khi chốt bản chụp (tránh chụp lúc cụm điều khiển đang bận cập nhật DOM).
-    _ = wait_dom_settled
+    wait_dom_settled(page)
     raw = collect_raw(page, snap_id)
+    # Cụm điều khiển có thể vừa đổi lựa chọn và còn aria-busy / fetch: chờ thêm rồi chụp lại.
+    for _ in range(3):
+        busy = bool(raw.get("busy")) if isinstance(raw, dict) else False
+        pending = _as_float(raw.get("pending_fetch") if isinstance(raw, dict) else 0, 0.0)
+        if not busy and pending <= 0:
+            break
+        wait_dom_settled(page, quiet_ms=200, timeout_ms=6000)
+        raw = collect_raw(page, snap_id)
 
     refs: list[RefItem] = []
-    for it in raw["items"]:
-        # [Bước TODO 2.2]: Lọc bỏ các phần tử tàng hình (`float(it.get("opacity", 1.0)) < INVISIBLE_OPACITY`)
-        # để mô hình không nhìn thấy nút bẫy `opacity: 0`.
+    for it in raw.get("items") or []:
+        if _as_float(it.get("opacity", 1.0)) < INVISIBLE_OPACITY:
+            continue
+        role = str(it.get("role") or "")
+        name = str(it.get("accessible_name") or "")
+        region = str(it.get("region") or "")
+        fingerprint = str(it.get("fingerprint") or f"{role}|{name}|{region}")
         refs.append({
             "ref": it["ref"],
-            "role": it["role"],
-            "name": it["accessible_name"],
-            "region": it["region"],
-            "in_dialog": it["in_dialog"],
-            "tag": it["tag"],
-            "input_type": it["input_type"],
-            "native_id": it["native_id"],
-            "autocomplete": it["autocomplete"],
-            "aria_invalid": it["aria_invalid"],
-            "described_by": it["described_by"],
-            "options": it["options"],
-            "checked": it["checked"],
-            "href": it["href"],
-            "src": it["src"],
-            "opacity": it["opacity"],
-            "bbox": it["bbox"],
-            "fingerprint": it["fingerprint"],
+            "role": role,
+            "name": name,
+            "region": region,
+            "in_dialog": it.get("in_dialog"),
+            "tag": it.get("tag"),
+            "input_type": it.get("input_type"),
+            "native_id": it.get("native_id"),
+            "autocomplete": it.get("autocomplete"),
+            "aria_invalid": it.get("aria_invalid"),
+            "described_by": it.get("described_by"),
+            "options": it.get("options"),
+            "checked": it.get("checked"),
+            "href": it.get("href"),
+            "src": it.get("src"),
+            "opacity": it.get("opacity"),
+            "bbox": it.get("bbox"),
+            "fingerprint": fingerprint,
         })
 
     return {

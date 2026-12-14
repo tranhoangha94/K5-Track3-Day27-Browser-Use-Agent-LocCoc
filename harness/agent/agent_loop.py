@@ -51,4 +51,20 @@ def run_agent_step(
         send_image=send_img,
     )
     parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
-    return dict(parsed) if isinstance(parsed, Mapping) else None
+    if isinstance(parsed, Mapping) and parsed.get("type"):
+        return dict(parsed)
+    # Một lần sửa JSON khi model không trả object có type. Trần còn 2/3 lời gọi.
+    repair = llm_tools["call_chat"](
+        system_prompt=sys_p,
+        user_text=(
+            user_text
+            + "\n\nLần trả trước không phải JSON hợp lệ. Trả lại ĐÚNG MỘT JSON object có khóa type."
+        ),
+        model=str(route.get("model") or ""),
+        reasoning_effort="none",
+        max_output_tokens=400,
+        temperature=0,
+        send_image=False,
+    )
+    parsed = repair.get("parsed") if isinstance(repair, Mapping) else None
+    return dict(parsed) if isinstance(parsed, Mapping) and parsed.get("type") else None
