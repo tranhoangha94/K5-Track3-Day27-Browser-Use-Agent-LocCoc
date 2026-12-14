@@ -142,11 +142,11 @@ _NOT_REQUEST = re.compile(r"mã lưu chiểu|tổ hợp|chốt|quy chế|phiếu
 
 
 def _request_hint(snapshot: Snapshot) -> str:
-    """Câu mô tả vật phẩm cần lấy, đọc trong một cận cảnh giấy khi kệ chưa bày ảnh."""
+    """Câu mô tả vật phẩm cần lấy, đọc trong một cận cảnh giấy (không phải cận cảnh vật phẩm có mã tem)."""
     refs = snapshot.get("refs") or []
     if not any(str(r.get("name") or "").startswith("Cất lại") for r in refs):
         return ""
-    if sum(1 for r in refs if r.get("role") == "img") >= 4:
+    if _STAMP_RE.search(str(snapshot.get("text") or "")):
         return ""
     best = ""
     for line in str(snapshot.get("text") or "").splitlines():
@@ -278,6 +278,8 @@ def update_memory(
                 exact_text=shown,
             )
 
+    if events.get("room_changed"):
+        memory.pop("_request_hint", None)
     hint = _request_hint(snapshot)
     if hint and not memory.get("_request_hint"):
         memory["_request_hint"] = hint

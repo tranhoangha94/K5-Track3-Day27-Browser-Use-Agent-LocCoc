@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
+from harness.agent.action_history import repeated_opens, room_actions
 from harness.runtime.types import Snapshot, StepContext
+
+_ESCALATE_MODEL = "gemini-3.5-flash-lite"
 
 
 def run_agent_step(
@@ -52,6 +55,24 @@ def run_agent_step(
     )
     parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
     if isinstance(parsed, Mapping) and parsed.get("type"):
+        again = _repeat_count(dict(parsed), snapshot, ctx)
+        if again:
+            retry = llm_tools["call_chat"](
+                system_prompt=sys_p,
+                user_text=(
+                    user_text
+                    + f"\n\nBạn vừa định bấm «{parsed.get('name')}» lần thứ {again + 1}. Lặp lại không tạo thông tin mới. "
+                    "Đọc lại room_context và verified_facts, suy ra bước KHÁC tiến tới mục tiêu phòng, trả đúng một JSON."
+                ),
+                model=_ESCALATE_MODEL,
+                reasoning_effort="low",
+                max_output_tokens=900,
+                temperature=0,
+                send_image=False,
+            )
+            better = retry.get("parsed") if isinstance(retry, Mapping) else None
+            if isinstance(better, Mapping) and better.get("type"):
+                parsed = better
         return _guard_action(dict(parsed), snapshot, ctx)
     # Một lần sửa JSON khi model không trả object có type. Trần còn 2/3 lời gọi.
     repair = llm_tools["call_chat"](
@@ -69,6 +90,29 @@ def run_agent_step(
     parsed = repair.get("parsed") if isinstance(repair, Mapping) else None
     if isinstance(parsed, Mapping) and parsed.get("type"):
         return _guard_action(dict(parsed), snapshot, ctx)
+    return None
+
+
+def _repeat_count(action: Mapping[str, Any], snapshot: Snapshot, ctx: StepContext) -> int:
+    if action.get("type") != "click_ref":
+        return 0
+    memory = ctx.get("memory") if isinstance(ctx.get("memory"), Mapping) else {}
+    name = str(action.get("name") or "")
+    return dict(repeated_opens(memory, snapshot)).get(name, 0)
+
+
+def _unopened_prop(snapshot: Snapshot, ctx: StepContext) -> Mapping[str, Any] | None:
+    """Đồ vật trong phòng chưa từng được bấm, để đọc hết chữ trước khi hỏi thị giác."""
+    memory = ctx.get("memory") if isinstance(ctx.get("memory"), Mapping) else {}
+    tried = {str(e.get("name") or "") for e in room_actions(memory) if e.get("ok")}
+    for ref in snapshot.get("refs") or []:
+        name = str(ref.get("name") or "")
+        low = name.casefold()
+        if ref.get("role") != "button" or ref.get("region") != "Căn phòng" or name in tried:
+            continue
+        if "cửa" in low or "đèn" in low:
+            continue
+        return ref
     return None
 
 
@@ -110,6 +154,15 @@ def _guard_action(action: dict[str, Any], snapshot: Snapshot, ctx: StepContext) 
     query = str(action.get("query") or action.get("librarian_request") or action.get("target_description") or "").strip()
     memory = ctx.get("memory") if isinstance(ctx.get("memory"), Mapping) else {}
     hint = str(memory.get("_request_hint") or "").strip()
-    if len(query) < 12 and hint:
+    if hint:
         action["query"] = hint
-    return action
+        return action
+    closer = next((r for r in snapshot.get("refs") or [] if str(r.get("name") or "").startswith("Cất lại")), None)
+    prop = _unopened_prop(snapshot, ctx)
+    if prop is not None:
+        if closer is not None:
+            return _click(closer, "cat can canh truoc khi doc do vat chua xem")
+        return _click(prop, "chua co mo ta vat pham, doc het do vat co chu truoc khi hoi thi giac")
+    if len(query) >= 12:
+        return action
+    return {"type": "wait", "reason": "chua doc duoc mo ta vat pham can lay"}

@@ -39,7 +39,8 @@ Trang có ô `input_type=password`. Đọc `<label>` của từng ô, không d�
 Phòng có kệ nhiều ảnh và một ổ khóa nhiều bánh số.
 - Mở mọi tờ giấy / thẻ / ngăn trước. Tìm: mô tả vật phẩm cần lấy, chữ số in trong ngăn hoặc thẻ, và câu giải thích cách ghép mã khóa (thường in ngay trong cận cảnh ổ khóa hoặc vật phẩm).
 - Ảnh trên kệ chỉ có tên "vị trí k": kênh chữ không mô tả được. Khi `use_visual_decision=true`, gọi `{"type":"visual_triage_shelf","query":"<nguyên câu mô tả vừa đọc>"}`. Kệ còn tối thì bật đèn trước.
-- Mở đúng vật phẩm vị trí công cụ trả về, đọc mã in trên đó. Ghép mã khóa theo đúng câu hướng dẫn trên trang, rồi `{"type":"set_lock_wheels","code":"<các chữ số>"}` và bấm nút mở chốt một lần.
+- Mở đúng vật phẩm vị trí công cụ trả về MỘT lần, đọc mã in trên đó. `vision_shelf_result` vẫn hiện sau khi bạn đã mở, đó không phải lệnh mở lại.
+- Khi đã có mã vật phẩm và chữ số của ngăn/thẻ: ghép mã khóa theo đúng câu hướng dẫn trên trang, gửi ngay `{"type":"set_lock_wheels","code":"<các chữ số>"}`. Runtime tự xoay bánh và bấm mở chốt.
 
 ## [CONTEXT: khi_ap]
 Phòng có hồ sơ, bảng quy định và trạm điều khiển với hai nút trùng tên.
