@@ -137,6 +137,25 @@ def _stamps_in(snapshot: Snapshot) -> list[str]:
     return found
 
 
+_REQUEST_WORDS = re.compile(r"\b(bìa|dập|sáp|gáy|màu)\b", re.IGNORECASE)
+_NOT_REQUEST = re.compile(r"mã lưu chiểu|tổ hợp|chốt|quy chế|phiếu hẹn", re.IGNORECASE)
+
+
+def _request_hint(snapshot: Snapshot) -> str:
+    """Câu mô tả vật phẩm cần lấy, đọc trong một cận cảnh giấy khi kệ chưa bày ảnh."""
+    refs = snapshot.get("refs") or []
+    if not any(str(r.get("name") or "").startswith("Cất lại") for r in refs):
+        return ""
+    if sum(1 for r in refs if r.get("role") == "img") >= 4:
+        return ""
+    best = ""
+    for line in str(snapshot.get("text") or "").splitlines():
+        line = line.strip()
+        if len(line) >= 50 and _REQUEST_WORDS.search(line) and not _NOT_REQUEST.search(line) and len(line) > len(best):
+            best = line
+    return best[:600]
+
+
 def _held_stamp(snapshot: Snapshot) -> str:
     text = str(snapshot.get("text") or "")
     m = _HELD_RE.search(text)
@@ -259,7 +278,13 @@ def update_memory(
                 exact_text=shown,
             )
 
+    hint = _request_hint(snapshot)
+    if hint and not memory.get("_request_hint"):
+        memory["_request_hint"] = hint
+
     stamps = _stamps_in(snapshot)
+    if len(stamps) == 1 and not opened and not _unlock_clicked(memory):
+        memory["_held_candidate"] = stamps[0]
     if opened and not closed:
         chosen = _held_stamp(snapshot)
         if chosen:
@@ -278,10 +303,9 @@ def update_memory(
             if not _active_stamp(memory, token):
                 _put_unverified(memory, f"stamp_seen_{token}", token, step=step, exact_text=token)
 
-    # Sang phòng sau khi đã bấm mở chốt, hoặc đã rời hộp khóa: mã nhìn lúc cận cảnh được giữ làm sự thật bền.
-    left_lock = not _on_lock(snapshot)
-    if (events.get("room_changed") or left_lock) and not closed and not _active_stamp(memory, _latest_hypothesis_stamp(memory) or " "):
-        guessed = _latest_hypothesis_stamp(memory)
+    # Sang phòng sau khi đã bấm mở chốt: mã nhìn lúc cận cảnh được giữ làm sự thật bền.
+    guessed = str(memory.get("_held_candidate") or "") or _latest_hypothesis_stamp(memory)
+    if events.get("room_changed") and not closed and guessed and not _active_stamp(memory, guessed):
         if guessed and _unlock_clicked(memory):
             _put_verified(
                 memory,

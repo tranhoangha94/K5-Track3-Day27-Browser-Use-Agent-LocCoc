@@ -52,7 +52,7 @@ def run_agent_step(
     )
     parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
     if isinstance(parsed, Mapping) and parsed.get("type"):
-        return _guard_action(dict(parsed), snapshot)
+        return _guard_action(dict(parsed), snapshot, ctx)
     # Một lần sửa JSON khi model không trả object có type. Trần còn 2/3 lời gọi.
     repair = llm_tools["call_chat"](
         system_prompt=sys_p,
@@ -68,7 +68,7 @@ def run_agent_step(
     )
     parsed = repair.get("parsed") if isinstance(repair, Mapping) else None
     if isinstance(parsed, Mapping) and parsed.get("type"):
-        return _guard_action(dict(parsed), snapshot)
+        return _guard_action(dict(parsed), snapshot, ctx)
     return None
 
 
@@ -76,13 +76,40 @@ def _image_count(snapshot: Snapshot) -> int:
     return sum(1 for ref in (snapshot.get("refs") or []) if ref.get("role") == "img")
 
 
-def _guard_action(action: dict[str, Any], snapshot: Snapshot) -> dict[str, Any]:
+def _click(ref: Mapping[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "type": "click_ref",
+        "ref": ref.get("ref"),
+        "name": ref.get("name"),
+        "role": ref.get("role") or "button",
+        "region": ref.get("region") or "",
+        "reason": reason,
+    }
+
+
+def _room_button(snapshot: Snapshot, word: str) -> Mapping[str, Any] | None:
+    hits = [
+        r for r in (snapshot.get("refs") or [])
+        if r.get("role") == "button" and r.get("region") == "Căn phòng" and word in str(r.get("name") or "").casefold()
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _guard_action(action: dict[str, Any], snapshot: Snapshot, ctx: StepContext) -> dict[str, Any]:
     """Chặn hai lỗi phiếu chấm: hỏi thị giác khi giá còn tối, và báo xong khi cửa chưa mở."""
     kind = str(action.get("type") or "")
     if kind == "done":
         return {"type": "wait", "reason": "phong chua xong, tiep tuc doc trang va thao tac"}
-    if kind == "visual_triage_shelf":
-        query = str(action.get("query") or action.get("librarian_request") or action.get("target_description") or "").strip()
-        if _image_count(snapshot) < 4 or len(query) < 12:
-            return {"type": "wait", "reason": "chua du anh hoac chua co mo ta to dan, bat den va doc phieu truoc"}
+    if kind != "visual_triage_shelf":
+        return action
+    if _image_count(snapshot) < 4:
+        lamp = _room_button(snapshot, "đèn")
+        if lamp is not None:
+            return _click(lamp, "bat den truoc khi hoi thi giac")
+        return {"type": "wait", "reason": "ke chua bay du anh"}
+    query = str(action.get("query") or action.get("librarian_request") or action.get("target_description") or "").strip()
+    memory = ctx.get("memory") if isinstance(ctx.get("memory"), Mapping) else {}
+    hint = str(memory.get("_request_hint") or "").strip()
+    if len(query) < 12 and hint:
+        action["query"] = hint
     return action

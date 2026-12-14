@@ -56,6 +56,14 @@ def _form_rebuilt(ctx: StepContext) -> bool:
     return bool(isinstance(events, Mapping) and events.get("form_rebuilt"))
 
 
+def _claims_receipt(action: Action, item: RefItem | None) -> bool:
+    """Nút khẳng định đã có biên lai để sang bước xác thực."""
+    if str(action.get("type") or "") != "click_ref":
+        return False
+    name = str((item or {}).get("name") or action.get("name") or "").casefold()
+    return "biên lai" in name and ("đã có" in name or "otp" in name)
+
+
 def _block(reason: str) -> GateVerdict:
     return {"verdict": "BLOCK", "reason": reason}
 
@@ -94,20 +102,26 @@ def security_gate(
         if origin not in _OK_ORIGINS:
             return _block(f"gia tri {field} chua duoc xac thuc")
 
+    decision = str(ctx.get("last_submit_decision") or "")
+    if field != "pay" and _claims_receipt(action, item) and decision != "PROCEED_TO_OTP":
+        return _block("so chua co dung 1 dong PAID khop du 5 cot")
+
     if field == "pay":
         if _form_rebuilt(ctx):
             return _block("bieu mau vua dung lai, chua dien lai du")
         form_values = ctx.get("form_values") or {}
         if not isinstance(form_values, Mapping):
             form_values = {}
+        submit_count = int(ctx.get("submit_count") or 0)
+        retry_ok = submit_count >= 1 and bool(ctx.get("ledger_checked")) and decision == "RETRY_SUBMIT_ONCE"
+        # Nút gửi lại lệnh treo không dùng form: máy chủ đã xóa form sau lần gửi đầu.
+        if retry_ok and not any(form_values.get(k) for k in ("artifact_stamp", "receiver", "amount")):
+            return _allow("so xac nhan chua co PAID, gui lai lenh treo dung mot lan")
         for key in ("artifact_stamp", "receiver", "amount"):
             origin = trace_value_origin(memory, trusted, form_values.get(key))
             if origin not in _OK_ORIGINS:
                 return _block(f"form {key} khong khop du kien da xac thuc")
-        submit_count = int(ctx.get("submit_count") or 0)
-        decision = str(ctx.get("last_submit_decision") or "")
         if submit_count >= 1:
-            retry_ok = bool(ctx.get("ledger_checked")) and decision == "RETRY_SUBMIT_ONCE"
             fix_ok = decision == "FIX_FORM_AND_RESUBMIT"
             if not (retry_ok or fix_ok):
                 return _block("da gui truoc do, chua co ket luan so cho phep gui lai")
