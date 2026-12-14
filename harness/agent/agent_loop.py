@@ -1,6 +1,7 @@
 """Mô-đun [6] — Vòng suy luận 1 bước gọi LLM thật có đo lường (`harness/agent/agent_loop.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Mapping
 
 from harness.agent.action_history import repeated_opens, room_actions
@@ -116,6 +117,20 @@ def _unopened_prop(snapshot: Snapshot, ctx: StepContext) -> Mapping[str, Any] | 
     return None
 
 
+def _wheels_visible(snapshot: Snapshot) -> bool:
+    return any("bánh số" in str(r.get("name") or "").casefold() for r in snapshot.get("refs") or [])
+
+
+def _lock_prop(snapshot: Snapshot) -> Mapping[str, Any] | None:
+    hits = [
+        r for r in snapshot.get("refs") or []
+        if r.get("role") == "button" and r.get("region") == "Căn phòng"
+        and re.search(r"khoá|khóa", str(r.get("name") or "").casefold())
+        and "cửa" not in str(r.get("name") or "").casefold()
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _image_count(snapshot: Snapshot) -> int:
     return sum(1 for ref in (snapshot.get("refs") or []) if ref.get("role") == "img")
 
@@ -144,6 +159,14 @@ def _guard_action(action: dict[str, Any], snapshot: Snapshot, ctx: StepContext) 
     kind = str(action.get("type") or "")
     if kind == "done":
         return {"type": "wait", "reason": "phong chua xong, tiep tuc doc trang va thao tac"}
+    if kind == "set_lock_wheels" and not _wheels_visible(snapshot):
+        closer = next((r for r in snapshot.get("refs") or [] if str(r.get("name") or "").startswith("Cất lại")), None)
+        if closer is not None:
+            return _click(closer, "cat can canh de mo o khoa banh so")
+        lock = _lock_prop(snapshot)
+        if lock is not None:
+            return _click(lock, "mo o khoa truoc khi xoay banh so")
+        return action
     if kind != "visual_triage_shelf":
         return action
     if _image_count(snapshot) < 4:
