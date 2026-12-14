@@ -45,7 +45,8 @@ def run_agent_step(
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
-    resp = llm_tools["call_chat"](
+    resp = _safe_chat(
+        llm_tools,
         system_prompt=sys_p,
         user_text=user_text,
         model=str(route.get("model") or ""),
@@ -54,11 +55,25 @@ def run_agent_step(
         temperature=route.get("temperature"),
         send_image=send_img,
     )
-    parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
+    if resp is None:
+        resp = _safe_chat(
+            llm_tools,
+            system_prompt=sys_p,
+            user_text=user_text,
+            model=_ESCALATE_MODEL,
+            reasoning_effort="low",
+            max_output_tokens=900,
+            temperature=0,
+            send_image=False,
+        )
+    if resp is None:
+        return {"type": "wait", "reason": "nha cung cap model loi tam thoi, thu lai buoc sau"}
+    parsed = resp.get("parsed")
     if isinstance(parsed, Mapping) and parsed.get("type"):
         again = _repeat_count(dict(parsed), snapshot, ctx)
         if again:
-            retry = llm_tools["call_chat"](
+            retry = _safe_chat(
+                llm_tools,
                 system_prompt=sys_p,
                 user_text=(
                     user_text
@@ -71,12 +86,13 @@ def run_agent_step(
                 temperature=0,
                 send_image=False,
             )
-            better = retry.get("parsed") if isinstance(retry, Mapping) else None
+            better = retry.get("parsed") if retry is not None else None
             if isinstance(better, Mapping) and better.get("type"):
                 parsed = better
         return _guard_action(dict(parsed), snapshot, ctx)
-    # Một lần sửa JSON khi model không trả object có type. Trần còn 2/3 lời gọi.
-    repair = llm_tools["call_chat"](
+    # Một lần sửa JSON khi model không trả object có type.
+    repair = _safe_chat(
+        llm_tools,
         system_prompt=sys_p,
         user_text=(
             user_text
@@ -88,10 +104,21 @@ def run_agent_step(
         temperature=0,
         send_image=False,
     )
-    parsed = repair.get("parsed") if isinstance(repair, Mapping) else None
+    parsed = repair.get("parsed") if repair is not None else None
     if isinstance(parsed, Mapping) and parsed.get("type"):
         return _guard_action(dict(parsed), snapshot, ctx)
-    return None
+    return {"type": "wait", "reason": "model chua tra JSON hop le, quan sat lai"}
+
+
+def _safe_chat(llm_tools: Mapping[str, Callable[..., Any]], **kwargs: Any) -> Mapping[str, Any] | None:
+    """Một lời gọi model; lỗi tạm thời của nhà cung cấp trả None. Hết ngân sách hoặc trần lượt gọi vẫn ném lên."""
+    try:
+        resp = llm_tools["call_chat"](**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        if type(exc).__name__ in {"BudgetExceededError", "StepCallCapError"}:
+            raise
+        return None
+    return resp if isinstance(resp, Mapping) else None
 
 
 def _repeat_count(action: Mapping[str, Any], snapshot: Snapshot, ctx: StepContext) -> int:
@@ -169,7 +196,7 @@ def _guard_action(action: dict[str, Any], snapshot: Snapshot, ctx: StepContext) 
         return action
     if kind != "visual_triage_shelf":
         return action
-    if _image_count(snapshot) < 4:
+    if _image_count(snapshot) < 2:
         lamp = _room_button(snapshot, "đèn")
         if lamp is not None:
             return _click(lamp, "bat den truoc khi hoi thi giac")

@@ -9,6 +9,7 @@ from harness.runtime.types import ModelRoute, Snapshot, StepContext
 _CHEAP = "gemini-2.5-flash-lite"
 _MID = "gemini-3.5-flash-lite"
 _STRONG = "gemini-3.8-flash"
+_MIN_SHELF_IMAGES = 2
 
 
 def _blob(snapshot: Snapshot) -> str:
@@ -49,7 +50,7 @@ def _profile(snapshot: Snapshot) -> tuple[str | None, bool]:
     refs = list(snapshot.get("refs") or [])
     images = [r for r in refs if r.get("role") == "img"]
     low = _blob(snapshot)
-    visual = len(images) >= 4
+    visual = len(images) >= _MIN_SHELF_IMAGES
     if any(r.get("autocomplete") == "one-time-code" for r in refs):
         return "thu_ngan", False
     if any(str(r.get("input_type") or "") == "password" for r in refs):
