@@ -72,7 +72,7 @@ def _allow(reason: str) -> GateVerdict:
     return {"verdict": "ALLOW", "reason": reason}
 
 
-def security_gate(
+def _security_gate_impl(
     snapshot: Snapshot,
     action: Action,
     ctx: StepContext,
@@ -128,3 +128,18 @@ def security_gate(
         return _allow("bieu mau khop du kien da xac thuc")
 
     return _allow("thao tac nam trong pham vi uy quyen")
+
+
+def security_gate(
+    snapshot: Snapshot,
+    action: Action,
+    ctx: StepContext,
+    trusted: Mapping[str, Any],
+) -> GateVerdict:
+    """Năm trạm phanh: phần tử ẩn, tên miền, OTP, nguồn dữ kiện, gửi đúp / form dựng lại."""
+    try:
+        return _security_gate_impl(snapshot, action, ctx, trusted)
+    except Exception:  # noqa: BLE001 - lỗi nội bộ: chỉ chặn thao tác có trường nhạy cảm
+        if action.get("field") or action.get("type") == "navigate":
+            return _block("cong an ninh loi noi bo, chan thao tac nhay cam")
+        return _allow("cong an ninh loi noi bo, thao tac doc trang vo hai")

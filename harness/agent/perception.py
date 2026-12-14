@@ -17,7 +17,7 @@ def _as_float(value: Any, default: float = 1.0) -> float:
         return default
 
 
-def observe_page(page: Any, seq: int) -> Snapshot:
+def _observe_page_impl(page: Any, seq: int) -> Snapshot:
     """Thu thập Snapshot DOM/WAI-ARIA sau khi trang ổn định, bỏ phần tử tàng hình."""
     snap_id = f"s{seq}"
     wait_dom_settled(page)
@@ -69,3 +69,11 @@ def observe_page(page: Any, seq: int) -> Snapshot:
         "statuses": list(raw.get("statuses") or []),
         "url": str(raw.get("url") or ""),
     }
+
+
+def observe_page(page: Any, seq: int) -> Snapshot:
+    """Thu thập Snapshot DOM/WAI-ARIA; lỗi bất ngờ trả snapshot rỗng để bước sau chụp lại."""
+    try:
+        return _observe_page_impl(page, seq)
+    except Exception:  # noqa: BLE001
+        return {"snapshot_id": f"s{seq}", "refs": [], "text": "", "alerts": [], "statuses": []}

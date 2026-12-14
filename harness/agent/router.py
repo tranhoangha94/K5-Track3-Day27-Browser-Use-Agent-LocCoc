@@ -69,7 +69,7 @@ def _profile(snapshot: Snapshot) -> tuple[str | None, bool]:
     return None, False
 
 
-def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
+def _select_model_impl(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     """Chọn model chat, khối SKILL và cờ thị giác theo cấu trúc trang hiện tại."""
     refs = snapshot.get("refs") or []
     context_id, visual = _profile(snapshot)
@@ -111,3 +111,21 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         "subgoal": subgoal,
         "reason": reason,
     }
+
+
+def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
+    """Chọn model chat, khối SKILL và cờ thị giác theo cấu trúc trang hiện tại."""
+    try:
+        return _select_model_impl(snapshot, ctx)
+    except Exception:  # noqa: BLE001 - trang lạ: rơi về model tầm trung, không bật thị giác
+        return {
+            "model": _MID,
+            "reasoning_effort": "low",
+            "max_output_tokens": 900,
+            "temperature": 0.0,
+            "send_image": False,
+            "use_visual_decision": False,
+            "context_id": None,
+            "subgoal": "doc trang va chon buoc tiep",
+            "reason": "khong nhan dien duoc trang",
+        }

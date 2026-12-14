@@ -16,7 +16,7 @@ def _find_ref(snapshot: Snapshot, ref: str) -> RefItem | None:
     return next((r for r in (snapshot.get("refs") or []) if r.get("ref") == ref), None)
 
 
-def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResult:
+def _execute_action_impl(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResult:
     """Phân giải phần tử theo ngữ nghĩa WAI-ARIA, đối chiếu vân tay chống `STALE_REF` rồi thực thi thao tác.
 
     Kiểm nhanh riêng tệp này (Quick Unit Test):
@@ -261,3 +261,11 @@ def _row_paid(row: Mapping[str, Any], booking: str, stamp: str, receiver: str, a
     if not amount or not values_match(row.get("amount"), amount):
         return False
     return True
+
+
+def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResult:
+    """Phân giải phần tử theo ngữ nghĩa WAI-ARIA rồi thực thi; lỗi bất ngờ trả về kết quả thất bại."""
+    try:
+        return _execute_action_impl(page, snapshot, action)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "EXEC_ERROR", "detail": f"{type(exc).__name__}: {str(exc)[:160]}"}

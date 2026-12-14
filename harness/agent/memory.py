@@ -229,7 +229,7 @@ def _demote_ephemeral(memory: dict[str, Any]) -> None:
             entry["status"] = "needs_reverify"
 
 
-def update_memory(
+def _update_memory_impl(
     snapshot: Snapshot,
     memory: dict[str, Any],
     ctx: Mapping[str, Any] | None = None,
@@ -342,3 +342,16 @@ def _drop_hypothesis(memory: dict[str, Any], stamp: str) -> None:
         for item in hyps
         if not (isinstance(item, dict) and str(item.get("value") or "").upper() == stamp.upper())
     ]
+
+
+def update_memory(
+    snapshot: Snapshot,
+    memory: dict[str, Any],
+    ctx: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Chưng cất Khay ví, mã tem (chỉ sau khi mở khóa) và hạn dùng biểu mẫu."""
+    try:
+        return _update_memory_impl(snapshot, memory, ctx)
+    except Exception:  # noqa: BLE001 - một trang lạ không được làm sập cả phòng
+        ensure_memory_structure(memory)
+        return memory
